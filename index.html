@@ -1,0 +1,246 @@
+import React, { useState, useEffect } from 'react';
+
+// 將原本的 CSS 樣式直接寫成 React 內嵌樣式，確保線上運作完美
+const styles = `
+:root {
+  --main: #245f70; --main2: #3c91a6; --bg: #f3f7fb; --card: #fff;
+  --text: #1f2933; --muted: #667985; --line: #d9e3e8; --soft: #eef7fa; --warn: #fff7df;
+}
+.app-layout { display: grid; grid-template-columns: 250px 1fr; min-height: 100vh; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }
+.sidebar { background: linear-gradient(180deg, var(--main), #173d48); color: white; padding: 22px 18px; }
+.brand { font-size: 25px; font-weight: 800; margin-bottom: 4px; }
+.subtitle { font-size: 13px; opacity: .85; line-height: 1.5; margin-bottom: 24px; }
+.nav button { display: block; width: 100%; text-align: left; background: rgba(255,255,255,.08); color: white; border: 1px solid rgba(255,255,255,.12); padding: 12px 14px; border-radius: 12px; margin-bottom: 10px; cursor: pointer; font-size: 15px; }
+.nav button.active { background: white; color: var(--main); font-weight: 700; }
+.main-content { padding: 24px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; gap: 16px; }
+.card { background: var(--card); border-radius: 18px; padding: 20px; box-shadow: 0 4px 16px rgba(31,41,51,.08); margin-bottom: 18px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 18px; }
+.grid-2 { display: grid; gap: 16px; grid-template-columns: repeat(2, 1fr); }
+.stat { background: linear-gradient(135deg, #fff, #eef7fa); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+.stat .num { font-size: 30px; font-weight: 800; color: var(--main); }
+.stat .label { color: var(--muted); margin-top: 6px; }
+label { display: block; font-weight: 700; margin-top: 12px; }
+input, select, textarea { width: 100%; padding: 11px; border: 1px solid #cbd8de; border-radius: 10px; font-size: 15px; margin-top: 6px; box-sizing: border-box; }
+textarea { min-height: 118px; line-height: 1.5; }
+.btn { background: var(--main); color: white; border: 0; padding: 12px 18px; border-radius: 10px; cursor: pointer; font-size: 15px; margin-top: 14px; }
+.btn.secondary { background: #607d8b; }
+.btn.light { background: #eaf4f7; color: var(--main); }
+.checkbox-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-top: 10px; }
+.option { background: var(--soft); padding: 11px; border-radius: 10px; font-weight: 650; display: flex; align-items: center; }
+.option input { width: auto; margin-top: 0; margin-right: 7px; }
+.output-box { background: #fbfdfe; border-left: 5px solid var(--main2); padding: 18px; min-height: 280px; white-space: pre-wrap; line-height: 1.7; border-radius: 10px; overflow: auto; margin-top: 12px; }
+.notice { background: var(--warn); border-left: 5px solid #f0b429; padding: 13px 15px; border-radius: 10px; line-height: 1.6; }
+.case-item { border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: white; margin-bottom: 12px; }
+.case-item strong { color: var(--main); font-size: 18px; }
+.case-actions { display: flex; gap: 8px; margin-top: 10px; }
+.badge { display: inline-block; background: #e8f4f7; color: var(--main); padding: 5px 9px; border-radius: 999px; font-size: 13px; margin: 4px 4px 0 0; }
+.prompt-box { background: #f8fbfc; border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+`;
+
+export default function App() {
+  const [currentPage, setCurrentPage] = useState('dashboard');
+  const [cases, setCases] = useState(() => JSON.parse(localStorage.getItem("teachflow_cases") || "[]"));
+  const [currentCaseId, setCurrentCaseId] = useState(null);
+  
+  // 表單狀態
+  const [formData, setFormData] = useState({
+    title: '中風後吞嚥障礙評估', profession: '語言治療', learner: 'PGY學員', level: '初階',
+    objectives: '1. 能辨識吞嚥障礙與吸入風險\\n2. 能提出安全進食建議\\n3. 能完成家屬衛教',
+    caseContent: '72歲男性，中風後第5天，喝水容易嗆咳，咳嗽力量較弱，過去曾有肺炎病史，家屬希望恢復正常飲食。',
+    teacherNeed: ''
+  });
+
+  const [aiMode, setAiMode] = useState('完整教學包');
+  const [selectedItems, setSelectedItems] = useState(['教案', '討論題', 'Quiz', 'OSCE', 'Mini-CEX', 'CbD', 'EPA', 'ILP']);
+  const [aiOutput, setAiOutput] = useState('請先建立案例，並按「AI開始協作」。');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [performance, setPerformance] = useState('學員能辨識喝水嗆咳為吸入風險，但未主動詢問肺炎史與目前飲食質地。');
+  const [assessmentOutput, setAssessmentOutput] = useState('可先產生Prompt，再貼至AI生成中心使用。');
+
+  useEffect(() => {
+    localStorage.setItem("teachflow_cases", JSON.stringify(cases));
+  }, [cases]);
+
+  const handleInputChange = (e) => {
+    setFormData({ ...formData, [e.target.id]: e.target.value });
+  };
+
+  const saveCase = (goAI = false) => {
+    const id = currentCaseId || Date.now().toString();
+    const newCase = { ...formData, id, updatedAt: new Date().toLocaleString() };
+    
+    setCases(prev => {
+      const idx = prev.findIndex(x => x.id === id);
+      if (idx >= 0) {
+        const updated = [...prev]; updated[idx] = newCase; return updated;
+      }
+      return [newCase, ...prev];
+    });
+    setCurrentCaseId(id);
+    alert("案例已儲存");
+    if (goAI) setCurrentPage('aiCenter');
+  };
+
+  const loadCase = (id) => {
+    const c = cases.find(x => x.id === id);
+    if (!c) return;
+    setCurrentCaseId(id);
+    setFormData({
+      title: c.title, profession: c.profession, learner: c.learner, level: c.level,
+      objectives: c.objectives, caseContent: c.caseContent, teacherNeed: c.teacherNeed || ''
+    });
+    setCurrentPage('caseBuilder');
+  };
+
+  const deleteCase = (id) => {
+    if (confirm("確定刪除此案例？")) setCases(cases.filter(c => c.id !== id));
+  };
+
+  const handleCheckboxChange = (value) => {
+    setSelectedItems(prev => prev.includes(value) ? prev.filter(x => x !== value) : [...prev, value]);
+  };
+
+  const generateAI = async () => {
+    if (selectedItems.length === 0) {
+      setAiOutput("請至少勾選一個生成項目。"); return;
+    }
+    setIsGenerating(true);
+    setAiOutput("AI正在協作生成虛擬案例與教案，請稍候...");
+    
+    try {
+      // 這裡預留給未來第四步串接 Vercel Serverless Function /api/generate
+      // 目前先模擬 AI 生成效果
+      setTimeout(() => {
+        setAiOutput(`【AI 憑空編造之虛擬臨床教案成果】\\n\\n職類：\${formData.profession} ｜ 難度：\${formData.level}\\n核心病歷故事：\${formData.caseContent}\\n\\n已成功生成：\${selectedItems.join(', ')}\\n\\n（提醒：目前為前端預覽版，下一步我們將串接正式 Gemini API 獲取真實醫學生成內容！）`);
+        setIsGenerating(false);
+      }, 1500);
+    } catch (err) {
+      setAiOutput("連線失敗：" + err.message);
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="app-layout">
+      <style>{styles}</style>
+      <aside className="sidebar">
+        <div className="brand">TeachFlow AI</div>
+        <div className="subtitle">AI協作臨床教學平台<br/>One Case × Multiple Learning</div>
+        <div className="nav">
+          <button className={currentPage === 'dashboard' ? 'active' : ''} onClick={() => setCurrentPage('dashboard')}>🏠 Dashboard</button>
+          <button className={currentPage === 'caseBuilder' ? 'active' : ''} onClick={() => setCurrentPage('caseBuilder')}>➕ 建立案例</button>
+          <button className={currentPage === 'aiCenter' ? 'active' : ''} onClick={() => setCurrentPage('aiCenter')}>🤖 AI生成中心</button>
+          <button className={currentPage === 'caseLibrary' ? 'active' : ''} onClick={() => setCurrentPage('caseLibrary')}>📚 案例庫</button>
+          <button className={currentPage === 'assessment' ? 'active' : ''} onClick={() => setCurrentPage('assessment')}>📋 評量/ILP</button>
+          <button className={currentPage === 'prompts' ? 'active' : ''} onClick={() => setCurrentPage('prompts')}>🧠 Prompt Library</button>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        {currentPage === 'dashboard' && (
+          <section>
+            <div className="topbar">
+              <div>
+                <h1>Dashboard</h1>
+                <p style={{color:'var(--muted)', fontSize:'13px'}}>協助臨床教師用有限時間創造最大教學效益。</p>
+              </div>
+              <button className="btn" onClick={() => setCurrentPage('caseBuilder')}>建立新案例</button>
+            </div>
+            <div className="grid-3">
+              <div className="stat"><div className="num">{cases.length}</div><div className="label">案例數</div></div>
+              <div className="stat"><div className="num">10</div><div className="label">AI生成模組</div></div>
+              <div className="stat"><div className="num">50+</div><div className="label">內建Prompt</div></div>
+            </div>
+            <div className="card">
+              <h2>平台核心流程</h2>
+              <p>由 AI 自行編造臨床案例 ➡️ 自動生成教案/評量/ILP ➡️ 教師修正 ➡️ 累積案例庫。</p>
+              <span className="badge">CBME</span><span class="badge">EPA</span><span class="badge">Mini-CEX</span><span class="badge">CbD</span><span class="badge">OSCE</span>
+            </div>
+          </section>
+        )}
+
+        {currentPage === 'caseBuilder' && (
+          <section className="card">
+            <h1>建立臨床案例 (AI將以此自動擴充)</h1>
+            <div className="grid-2">
+              <div>
+                <label>案例名稱（或主要診斷）</label>
+                <input id="title" value={formData.title} onChange={handleInputChange} />
+              </div>
+              <div>
+                <label>職類</label>
+                <select id="profession" value={formData.profession} onChange={handleInputChange}>
+                  <option>語言治療</option><option>護理</option><option>醫師</option><option>物理治療</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid-2">
+              <div>
+                <label>學習對象</label>
+                <select id="learner" value={formData.learner} onChange={handleInputChange}>
+                  <option>PGY學員</option><option>實習生</option><option>在職教育</option>
+                </select>
+              </div>
+              <div>
+                <label>學員程度</label>
+                <select id="level" value={formData.level} onChange={handleInputChange}>
+                  <option>初階</option><option>中階</option><option>進階</option>
+                </select>
+              </div>
+            </div>
+            <label>設定核心學習目標</label>
+            <textarea id="objectives" value={formData.objectives} onChange={handleInputChange} />
+            <label>主訴情境（可輸入簡短大綱，AI會自動編造完整細節）</label>
+            <textarea id="caseContent" value={formData.caseContent} onChange={handleInputChange} />
+            <button className="btn" onClick={() => saveCase(false)}>儲存案例</button>
+            <button className="btn secondary" style={{marginLeft:'8px'}} onClick={() => saveCase(true)}>儲存並前往AI生成</button>
+          </section>
+        )}
+
+        {currentPage === 'aiCenter' && (
+          <section className="card">
+            <h1>🤖 AI 生成中心</h1>
+            <div className="notice">提示：目前為雲端虛擬案例模式，不涉及真實病人資料，請放心使用。</div>
+            <label>生成模式</label>
+            <select value={aiMode} onChange={(e) => setAiMode(e.target.value)}>
+              <option>完整教學包</option><option>快速備課</option><option>評量與回饋</option>
+            </select>
+            <h3>選擇要 AI 編造並生成的內容</h3>
+            <div className="checkbox-grid">
+              {['教案', '討論題', 'Quiz', 'OSCE', 'Mini-CEX', 'CbD', 'EPA', 'ILP'].map(item => (
+                <label key={item} className="option">
+                  <input type="checkbox" checked={selectedItems.includes(item)} onChange={() => handleCheckboxChange(item)} />
+                  {item}
+                </label>
+              ))}
+            </div>
+            <button className="btn" onClick={generateAI} disabled={isGenerating}>
+              {isGenerating ? "AI 正在編撰教案中..." : "🤖 AI 開始協作"}
+            </button>
+            <div className="output-box">{aiOutput}</div>
+          </section>
+        )}
+
+        {currentPage === 'caseLibrary' && (
+          <section className="card">
+            <h1>📚 虛擬案例庫</h1>
+            {cases.length === 0 ? <p>尚無案例，請先建立案例。</p> : (
+              cases.map(c => (
+                <div key={c.id} className="case-item">
+                  <strong>{c.title}</strong>
+                  <div style={{fontSize:'12px', color:'var(--muted)'}}>{c.profession} ｜ {c.learner} ｜ {c.updatedAt}</div>
+                  <p>{c.caseContent.slice(0, 100)}...</p>
+                  <div className="case-actions">
+                    <button className="btn light" onClick={() => loadCase(c.id)}>編輯</button>
+                    <button className="btn secondary" onClick={() => deleteCase(c.id)}>刪除</button>
+                  </div>
+                </div>
+              ))
+            )}
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
